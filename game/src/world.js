@@ -58,6 +58,7 @@ export function createWorld(random) {
     particles: [],
     anomaly: null,
     anomalyTimer: 16,
+    front: { x: -500, speed: 55, inside: false, overhead: false, eta: 99, cycle: 0 },
     anomalyCount: 0,
     slingCooldown: new Map(),
     lastSlingshot: null,
@@ -129,6 +130,7 @@ export function createWorld(random) {
     state.particles = [];
     state.anomaly = null;
     state.anomalyTimer = 16;
+    state.front = { x: -500, speed: 55, inside: false, overhead: false, eta: 99, cycle: 0 };
     state.anomalyCount = 0;
     state.slingCooldown.clear();
     state.lastSlingshot = null;
@@ -181,6 +183,11 @@ export function createWorld(random) {
     addFloater(ship.x + 190, ship.y - 58, `+${Math.round(refund)} FUEL`, '#1fae54', 34);
     burst(ship.x, ship.y, '#ffb03a', 16);
     addLog(`Slingshot around ${planet.name}: +${pct}% speed, +${Math.round(refund)} fuel.`, 'good');
+    if (state.front.inside) {
+      state.front.x -= 420;
+      state.front.inside = false;
+      addLog('Slingshot outran the storm front: +8s of clear sky!', 'good');
+    }
     if (state.anomaly) {
       addLog(`Escaped the ${state.anomaly.type.name.toLowerCase()} by slingshot!`, 'good');
       state.anomaly = null;
@@ -189,6 +196,25 @@ export function createWorld(random) {
     }
     refreshBadges();
     return events | EVENT_SLINGSHOT;
+  }
+
+  // The storm front: a wall of weather sweeping the chart left → right.
+  // Behind its line the shield drains; slingshots buy time by outrunning it,
+  // stations block it entirely. It never stops — route choice is time choice.
+  function tickFront(dt) {
+    const f = state.front;
+    f.x += f.speed * dt;
+    if (f.x > WORLD.width + 240) {
+      f.x = -500;
+      f.cycle += 1;
+      f.speed += 3;
+      f.inside = false;
+      f.overhead = false;
+      addLog('Storm front passed — skies clear… for now.', 'info');
+    }
+    const refX = state.mode === MODE_SURFACE && state.surface ? state.surface.planet.x : state.ship.x;
+    f.eta = Math.max(0, (refX - f.x) / f.speed);
+    return f;
   }
 
   function spawnAnomaly() {
@@ -465,6 +491,28 @@ export function createWorld(random) {
       }
     }
 
+    // Storm front pressure.
+    tickFront(dt);
+    {
+      const f = state.front;
+      const inside = ship.x < f.x;
+      if (inside && !f.inside) {
+        f.inside = true;
+        addLog('⚠ Storm front overtook you — slingshot or dock!', 'bad');
+        events |= EVENT_ALARM;
+      }
+      if (!inside && f.inside) {
+        f.inside = false;
+        addLog('Outran the storm front.', 'good');
+      }
+      if (inside) {
+        state.shield -= 7 * dt;
+        state.fuel -= 1.5 * dt;
+        state.shieldFlash = 1;
+        if (random() < 0.3) burst(ship.x, ship.y, '#ff7a1a', 2);
+      }
+    }
+
     if (input.interact) {
       if (state.nearStation) events |= dock(state.nearStation);
       else if (state.nearPlanet) events |= land(state.nearPlanet);
@@ -485,6 +533,24 @@ export function createWorld(random) {
     if (rover.moving) rover.angle = Math.atan2(input.dy, input.dx);
     rover.x = Math.min(SURFACE.x + SURFACE.width - 20, Math.max(SURFACE.x + 20, rover.x + input.dx * speed * dt));
     rover.y = Math.min(SURFACE.y + SURFACE.height - 20, Math.max(SURFACE.y + 20, rover.y + input.dy * speed * dt));
+
+    // The front keeps coming while you drill: overhead means shield drain.
+    tickFront(dt);
+    {
+      const f = state.front;
+      const overhead = surf.planet.x < f.x;
+      if (overhead && !f.overhead) {
+        f.overhead = true;
+        addLog('⚠ Storm front overhead — return to the ship!', 'bad');
+        events |= EVENT_ALARM;
+      }
+      if (!overhead) f.overhead = false;
+      if (overhead) {
+        state.shield -= 4 * dt;
+        state.shieldFlash = 1;
+        if (random() < 0.25) burst(rover.x, rover.y, '#ff7a1a', 2, 'surface');
+      }
+    }
 
     for (const node of surf.nodes) {
       if (node.taken) continue;
