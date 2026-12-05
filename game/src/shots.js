@@ -49,6 +49,9 @@ function stageCover(world) {
   state.shield = 88;
   placeShipAtSlingshot(state, planet);
   world.addLog(`New species logged: ${state.codex[4].name}!`, 'good');
+  state.front.x = state.ship.x - state.front.speed * 3;
+  state.front.eta = 3;
+  world.addLog('⚠ Storm front 0:03 behind — slingshot to outrun it!', 'bad');
   world.forceSlingshot(planet, 38);
   // Keep the +FUEL floater clear of the planet's CORE marker label.
   const fuelFloater = state.floaters.find((f) => f.text.includes('FUEL'));
@@ -64,11 +67,13 @@ function stageStorm(world) {
   state.shield = 43;
   placeShipAtSlingshot(state, planet);
   world.forceSlingshot(planet, 31);
-  // Solar storm centred on the ship, mid-drain.
-  state.anomaly = { type: ANOMALIES[0], x: state.ship.x + 60, y: state.ship.y - 40, r: 270, age: 3.2, dur: 16 };
+  // Storm front has overtaken the ship: storm zone behind the line, shield draining.
+  state.front.x = state.ship.x + 170;
+  state.front.inside = true;
+  state.front.eta = 0;
   state.shieldFlash = 1;
-  world.addLog('⚠ SOLAR STORM detected — shield dropping!', 'bad');
-  world.addFloater(state.ship.x + 40, state.ship.y + 120, 'SHIELD -9/s', '#d92b2b', 36);
+  world.addLog('⚠ Storm front overtook you — slingshot or dock!', 'bad');
+  world.addFloater(state.ship.x + 40, state.ship.y + 120, 'SHIELD -7/s', '#d92b2b', 36);
   const f = state.floaters[state.floaters.length - 1];
   if (f) f.age = 0.3;
   world.burst(state.ship.x, state.ship.y, '#ffb03a', 10);
@@ -148,8 +153,11 @@ function stageSurface(world) {
   for (const p of state.particles) p.age = 0.15;
   state.ore += 12;
   state.ice += 8;
+  state.front.x = planet.x - state.front.speed * 12;
+  state.front.eta = 12;
   state.newCodex = state.codex[planet.codexIdx];
   world.addLog(`New species logged: ${state.codex[planet.codexIdx].name}!`, 'good');
+  world.addLog('⚠ Storm front 0:12 out — return to the ship!', 'bad');
   world.addLog(`Rover collected +12 ore on ${planet.name}.`, 'info');
 }
 
@@ -176,6 +184,9 @@ function stageCodex(world) {
   state.stats.resources = 479;
   state.newCodex = state.codex[26];
   state.dockedStation = state.stations[4];
+  state.front.x = state.dockedStation.x + 160;
+  state.front.eta = 0;
+  world.addLog('Storm front broke against the station shield — no damage.', 'good');
   world.refreshBadges();
   world.addLog(`New species logged: ${state.codex[26].name}!`, 'good');
   world.addLog('★ Galaxy core charted: Saffron Expanse (9/12)!', 'good');
