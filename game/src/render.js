@@ -273,14 +273,15 @@ export function createRenderer(canvas) {
       ctx.fillStyle = '#ff7a1a';
       ctx.fill();
     }
-    // Simulate 1.6 s of gravity-bent flight and draw the dashed arc.
+    // Simulate 3.2 s of gravity-bent flight; each segment is coloured by
+    // storm-front risk at the moment the ship would reach it.
     let x = state.ship.x;
     let y = state.ship.y;
     let vx = state.ship.vx;
     let vy = state.ship.vy;
     const pts = [{ x, y }];
     const dt = 0.08;
-    for (let i = 0; i < 20; i += 1) {
+    for (let i = 0; i < 40; i += 1) {
       for (const planet of state.planets) {
         const dx = planet.x - x;
         const dy = planet.y - y;
@@ -297,15 +298,22 @@ export function createRenderer(canvas) {
       pts.push({ x, y });
     }
     const sling = state.lastSlingshot && state.lastSlingshot.age < 1.6;
-    ctx.beginPath();
-    pts.forEach((pt, i) => {
-      const s = worldToScreen(state, pt.x, pt.y);
-      if (i === 0) ctx.moveTo(shipScreen.x, shipScreen.y); else ctx.lineTo(s.x, s.y);
-    });
-    ctx.strokeStyle = sling ? '#ff7a1a' : 'rgba(43,94,167,0.7)';
-    ctx.lineWidth = sling ? 6 : 4;
+    const f = state.front;
+    ctx.lineWidth = sling ? 6 : 5;
     ctx.setLineDash([14, 10]);
-    ctx.stroke();
+    ctx.lineCap = 'round';
+    for (let i = 1; i < pts.length; i += 1) {
+      const t = i * dt;
+      const frontThen = f.x + f.speed * t;
+      const risk = pts[i].x < frontThen ? '#d92b2b' : pts[i].x < frontThen + f.speed * 5 ? '#e0a11e' : (sling ? '#ff7a1a' : 'rgba(43,94,167,0.85)');
+      const s0 = i === 1 ? shipScreen : worldToScreen(state, pts[i - 1].x, pts[i - 1].y);
+      const s1 = worldToScreen(state, pts[i].x, pts[i].y);
+      ctx.beginPath();
+      ctx.moveTo(s0.x, s0.y);
+      ctx.lineTo(s1.x, s1.y);
+      ctx.strokeStyle = risk;
+      ctx.stroke();
+    }
     ctx.setLineDash([]);
   }
 
@@ -338,6 +346,40 @@ export function createRenderer(canvas) {
       ctx.beginPath();
       ctx.arc(s.x, s.y, star.r * (0.8 + 0.3 * Math.sin(state.time * 2 + star.tw)), 0, Math.PI * 2);
       ctx.fill();
+    }
+    // Storm front: everything left of its line is storm zone.
+    {
+      const f = state.front;
+      const fs = worldToScreen(state, f.x, 0);
+      if (fs.x > -80) {
+        const gradF = ctx.createLinearGradient(Math.max(0, fs.x - 260), 0, fs.x, 0);
+        gradF.addColorStop(0, 'rgba(217,43,43,0.30)');
+        gradF.addColorStop(1, 'rgba(255,122,26,0.42)');
+        ctx.fillStyle = gradF;
+        ctx.fillRect(0, 0, Math.min(fs.x, MAP.width), MAP.height);
+        // Jagged leading edge
+        ctx.beginPath();
+        for (let yy = 0; yy <= MAP.height; yy += 36) {
+          const xx = fs.x + Math.sin(yy * 0.05 + state.time * 2) * 10;
+          if (yy === 0) ctx.moveTo(xx, yy); else ctx.lineTo(xx, yy);
+        }
+        ctx.strokeStyle = '#d92b2b';
+        ctx.lineWidth = 6;
+        ctx.stroke();
+        // Direction arrows + label along the edge
+        ctx.fillStyle = '#a11616';
+        for (const yy of [150, 330, 510]) {
+          ctx.beginPath();
+          ctx.moveTo(fs.x + 34, yy);
+          ctx.lineTo(fs.x + 6, yy - 13);
+          ctx.lineTo(fs.x + 6, yy + 13);
+          ctx.closePath();
+          ctx.fill();
+        }
+        if (fs.x > 120 && fs.x < MAP.width - 40) {
+          pillText('STORM FRONT →', fs.x - 10, 215, 21, '#ffffff', '#a11616', 'right');
+        }
+      }
     }
     // Anomaly zone
     if (state.anomaly) {
@@ -402,7 +444,24 @@ export function createRenderer(canvas) {
       pillText(`E — LAND ON ${state.nearPlanet.name.toUpperCase()}`, p.x, p.y + 64, 24, '#ffffff', '#1fae54');
     }
     drawMapHeader(state);
+    drawFrontChip(state, 24, state.anomaly ? 162 : 96, 'left');
     if (state.anomaly) drawAnomalyBanner(state);
+  }
+
+  function fmtEta(sec) {
+    const s = Math.max(0, Math.ceil(sec));
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+
+  function drawFrontChip(state, x, y, align = 'left') {
+    const f = state.front;
+    let label;
+    let bg;
+    if (state.dockedStation && state.mode === 'codex') { label = 'STATION SHIELD: FRONT BLOCKED'; bg = '#1fae54'; }
+    else if (f.inside) { label = 'IN STORM FRONT — SHIELD DROPPING'; bg = '#a11616'; }
+    else if (f.overhead) { label = 'FRONT OVERHEAD — RETURN TO SHIP'; bg = '#a11616'; }
+    else { label = `⚠ STORM FRONT ${fmtEta(f.eta)}`; bg = f.eta < 15 ? '#a11616' : '#e05d00'; }
+    pillText(label, x, y, 21, '#ffffff', bg, align);
   }
 
   function drawMapHeader(state) {
@@ -584,6 +643,12 @@ export function createRenderer(canvas) {
     ctx.stroke();
     text(`${planet.name.toUpperCase()} — SURFACE`, 30, 41, 27, PALETTE.ink, 'left', 800);
     pillText(planet.core ? '★ CORE PLANET' : planet.biome.name.toUpperCase(), MAP.width - 24, 41, 21, '#ffffff', planet.core ? '#c98a00' : PALETTE.panelEdge, 'right');
+    drawFrontChip(state, 24, 96, 'left');
+    if (state.front.overhead || state.front.eta < 20) {
+      ctx.fillStyle = 'rgba(255,122,26,0.30)';
+      ctx.fillRect(MAP.x, MAP.y, MAP.width, 26);
+      pillText(`FRONT ETA ${fmtEta(state.front.eta)} — RETURN TO SHIP`, MAP.width / 2, MAP.height - 84, 22, '#ffffff', '#a11616');
+    }
     drawMinimap(state);
     const nearLander = Math.hypot(l.x - rover.x, l.y - rover.y) < 56;
     if (nearLander) pillText('E — RETURN TO SHIP', MAP.width / 2, MAP.height - 36, 24, '#ffffff', '#1fae54');
@@ -825,7 +890,10 @@ export function createRenderer(canvas) {
     ctx.lineWidth = 4;
     ctx.stroke();
     text('EXPEDITION CODEX — SETTLEMENT', FIELD.width / 2, 62, 38, PALETTE.ink, 'center', 800);
-    if (state.dockedStation) text(`Docked at ${state.dockedStation.name} — fuel & shield restored`, FIELD.width / 2, 96, 20, '#146c2e', 'center', 700);
+    if (state.dockedStation) {
+      text(`Docked at ${state.dockedStation.name} — fuel & shield restored`, FIELD.width / 2, 86, 19, '#146c2e', 'center', 700);
+      drawFrontChip(state, FIELD.width / 2, 114, 'center');
+    }
 
     // Big counters
     const blocks = [
@@ -837,13 +905,13 @@ export function createRenderer(canvas) {
     blocks.forEach((b, i) => {
       const bx = 64 + i * 300;
       ctx.fillStyle = '#f2f8ff';
-      roundRect(bx, 118, 276, 108, 14);
+      roundRect(bx, 132, 276, 108, 14);
       ctx.fill();
       ctx.strokeStyle = b.color;
       ctx.lineWidth = 3;
       ctx.stroke();
-      text(b.value, bx + 138, 162, 52, b.color, 'center', 800);
-      text(b.label, bx + 138, 202, 18, PALETTE.muted, 'center', 800);
+      text(b.value, bx + 138, 176, 52, b.color, 'center', 800);
+      text(b.label, bx + 138, 216, 18, PALETTE.muted, 'center', 800);
     });
 
     // Galaxy progress bar
