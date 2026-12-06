@@ -17,6 +17,9 @@ function seedProgress(state, world) {
   state.stats.anomalies = 3;
   state.stats.distance = 2100;
   state.stats.resources = 174;
+  state.salvageGot = 2;
+  state.stats.salvage = 2;
+  state.score = 340;
   for (const id of [1, 2, 4]) state.cores.add(id);
   for (let i = 0; i < 11; i += 1) state.codexUnlocked.add(i);
   for (let i = 0; i < 9; i += 1) state.landed.add(i * 3);
@@ -47,15 +50,28 @@ function stageCover(world) {
   const planet = state.planets[0]; // Auric Veil core planet, the big one
   state.fuel = 62;
   state.shield = 88;
+  state.camera.zoom = 0.74; // wider chart: forecast lines + salvage in frame
   placeShipAtSlingshot(state, planet);
   world.addLog(`New species logged: ${state.codex[4].name}!`, 'good');
   state.front.x = state.ship.x - state.front.speed * 3;
   state.front.eta = 3;
   world.addLog('⚠ Storm front 0:03 behind — slingshot to outrun it!', 'bad');
   world.forceSlingshot(planet, 38);
-  // Keep the +FUEL floater clear of the planet's CORE marker label.
+  // The skim along the front's edge lit the storm-rider multiplier.
+  state.riderUntil = state.time + 9;
+  world.addLog('Storm-rider slingshot: expedition score ×2 for 12s!', 'good');
+  // A lit salvage beacon inside the storm zone, one dormant ahead of the arc.
+  state.salvage[0].x = state.front.x - 250;
+  state.salvage[0].y = state.ship.y + 210;
+  state.salvage[0].taken = false;
+  state.salvage[1].x = state.ship.x + 460;
+  state.salvage[1].y = state.ship.y - 280;
+  state.salvage[1].taken = false;
+  // Keep floaters clear of the planet's CORE label and the front pill.
   const fuelFloater = state.floaters.find((f) => f.text.includes('FUEL'));
   if (fuelFloater) { fuelFloater.x += 130; fuelFloater.y += 100; }
+  const slingFloater = state.floaters.find((f) => f.text.includes('SLINGSHOT'));
+  if (slingFloater) { slingFloater.x += 170; }
 }
 
 function stageStorm(world) {
@@ -73,6 +89,16 @@ function stageStorm(world) {
   state.front.eta = 0;
   state.shieldFlash = 1;
   world.addLog('⚠ Storm front overtook you — slingshot or dock!', 'bad');
+  // Mid-dive: a salvage core just recovered inside the zone, rider ×2 live.
+  state.salvage[0].x = state.ship.x + 110;
+  state.salvage[0].y = state.ship.y + 150;
+  state.salvage[0].taken = true;
+  state.salvageGot = 3;
+  state.stats.salvage = 3;
+  state.score = 520;
+  state.riderUntil = state.time + 7;
+  world.addLog('Salvage core recovered from the storm zone (+80)!', 'good');
+  world.addFloater(state.ship.x + 120, state.ship.y + 60, 'SALVAGE +80', '#c98a00', 42);
   world.addFloater(state.ship.x + 40, state.ship.y + 120, 'SHIELD -7/s', '#d92b2b', 36);
   const f = state.floaters[state.floaters.length - 1];
   if (f) f.age = 0.3;
@@ -125,7 +151,7 @@ function stageSurface(world) {
     if (rectHitsRect(x, y, hw, hh, surf.ruin.x, surf.ruin.y, 78, 62)) return false;
     if (surf.coreNode && rectHitsRect(x, y, hw, hh, surf.coreNode.x, surf.coreNode.y - 22, 112, 58)) return false;
     if (rectHitsRect(x, y, hw, hh, state.rover.x, state.rover.y, 46, 46)) return false;
-    for (const h of surf.hazards) if (rectHitsCircle(x, y, hw, hh, h.x, h.y, h.r + 30)) return false;
+    for (const h of surf.hazards) if (rectHitsCircle(x, y, hw, hh, h.x, h.y, h.r + 62)) return false;
     for (const n of surf.nodes) if (!n.taken && rectHitsRect(x, y, hw, hh, n.x, n.y + 30, 58, 17)) return false;
     for (const p of placedPops) if (rectHitsRect(x, y, hw, hh, p.x, p.y, 100, 34)) return false;
     return true;
@@ -155,6 +181,14 @@ function stageSurface(world) {
   state.ice += 8;
   state.front.x = planet.x - state.front.speed * 12;
   state.front.eta = 12;
+  // The surface salvage core: an untaken node away from the rover, ringed
+  // gold — grab it before the front's 0:12 ETA for double points.
+  const salvageCandidates = surf.nodes.filter((n) => !n.taken)
+    .sort((a, b) => Math.hypot(b.x - state.rover.x, b.y - state.rover.y) - Math.hypot(a.x - state.rover.x, a.y - state.rover.y));
+  for (const n of surf.nodes) n.salvage = false;
+  if (salvageCandidates[1]) salvageCandidates[1].salvage = true;
+  else if (salvageCandidates[0]) salvageCandidates[0].salvage = true;
+  world.addLog('Salvage core on the surface — grab it before the front hits!', 'good');
   state.newCodex = state.codex[planet.codexIdx];
   world.addLog(`New species logged: ${state.codex[planet.codexIdx].name}!`, 'good');
   world.addLog('⚠ Storm front 0:12 out — return to the ship!', 'bad');
@@ -182,11 +216,15 @@ function stageCodex(world) {
   state.stats.anomalies = 11;
   state.stats.distance = 4200;
   state.stats.resources = 479;
+  state.salvageGot = 5;
+  state.stats.salvage = 5;
+  state.score = 1240;
   state.newCodex = state.codex[26];
   state.dockedStation = state.stations[4];
   state.front.x = state.dockedStation.x + 160;
   state.front.eta = 0;
   world.addLog('Storm front broke against the station shield — no damage.', 'good');
+  world.addLog('Salvage run complete: 5 cores pulled from the storm zone.', 'good');
   world.refreshBadges();
   world.addLog(`New species logged: ${state.codex[26].name}!`, 'good');
   world.addLog('★ Galaxy core charted: Saffron Expanse (9/12)!', 'good');
