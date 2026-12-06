@@ -152,7 +152,7 @@ export function createRenderer(canvas) {
       ctx.fillRect(-s / 2, -s / 2, s, s);
       ctx.strokeRect(-s / 2, -s / 2, s, s);
       ctx.restore();
-      if (!done) text('CORE', p.x + 26, p.y - r - 19, 19, '#8a6100', 'left', 800);
+      if (!done) text('CORE', p.x + 36, p.y - r - 19, 19, '#8a6100', 'left', 800);
     }
     // Name
     text(planet.name.toUpperCase(), p.x, p.y + r + 20, 21, PALETTE.ink, 'center', 800);
@@ -376,10 +376,50 @@ export function createRenderer(canvas) {
           ctx.closePath();
           ctx.fill();
         }
-        if (fs.x > 120 && fs.x < MAP.width - 40) {
-          pillText('STORM FRONT →', fs.x - 10, 215, 21, '#ffffff', '#a11616', 'right');
+        // The STORM FRONT pill is drawn after the planets (see below) so a
+        // planet at the chart edge can never cover its text.
+        // Forecast: ghost lines where the front will stand in +10 s / +20 s,
+        // so route choice reads as time choice at a glance.
+        for (const [sec, ly] of [[10, 470], [20, 600]]) {
+          const gs = worldToScreen(state, f.x + f.speed * sec, 0);
+          if (gs.x < 30 || gs.x > MAP.width - 16) continue;
+          ctx.beginPath();
+          ctx.setLineDash([10, 8]);
+          ctx.moveTo(gs.x, 84);
+          ctx.lineTo(gs.x, MAP.height - 24);
+          ctx.strokeStyle = 'rgba(217,43,43,0.55)';
+          ctx.lineWidth = 3;
+          ctx.stroke();
+          ctx.setLineDash([]);
+          if (gs.x > MAP.width - 170) pillText(`FRONT +${fmtEta(sec)}`, gs.x - 8, ly, 16, '#ffffff', 'rgba(161,22,22,0.85)', 'right');
+          else pillText(`FRONT +${fmtEta(sec)}`, gs.x + 8, ly, 16, '#ffffff', 'rgba(161,22,22,0.85)', 'left');
         }
       }
+    }
+    // Salvage beacons: gold diamonds; lit (recoverable) inside the storm
+    // zone, dormant grey until the front's weather reaches them.
+    for (const b of state.salvage) {
+      if (b.taken) continue;
+      const s = worldToScreen(state, b.x, b.y);
+      if (s.x < -40 || s.x > MAP.width + 40 || s.y < -40 || s.y > MAP.height + 40) continue;
+      const lit = b.x < state.front.x + 60;
+      const pulse = 1 + 0.14 * Math.sin(state.time * 4 + b.x * 0.01);
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = lit ? PALETTE.gold : 'rgba(150,168,190,0.85)';
+      ctx.strokeStyle = lit ? '#8a6100' : 'rgba(18,40,77,0.45)';
+      ctx.lineWidth = 3.5;
+      const bs = 27 * pulse;
+      ctx.fillRect(-bs / 2, -bs / 2, bs, bs);
+      ctx.strokeRect(-bs / 2, -bs / 2, bs, bs);
+      ctx.restore();
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 30 * pulse, 0, Math.PI * 2);
+      ctx.strokeStyle = lit ? 'rgba(201,138,0,0.8)' : 'rgba(120,140,165,0.5)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      if (lit) pillText('◆ SALVAGE', s.x, s.y - 44, 17, '#5c3d00', '#ffd968');
     }
     // Anomaly zone
     if (state.anomaly) {
@@ -410,6 +450,13 @@ export function createRenderer(canvas) {
     }
     for (const station of state.stations) drawStation(state, station);
     for (const planet of state.planets) drawPlanet(state, planet);
+    // Front label last among map features: always fully readable.
+    {
+      const fs = worldToScreen(state, state.front.x, 0);
+      if (fs.x > 120 && fs.x < MAP.width - 40) {
+        pillText('STORM FRONT →', fs.x - 10, 196, 21, '#ffffff', '#a11616', 'right');
+      }
+    }
     // Galaxy labels on top, pill-backed so they read over planets and rings.
     for (const galaxy of state.galaxies) {
       const s = worldToScreen(state, galaxy.x, galaxy.y - 300);
@@ -445,6 +492,10 @@ export function createRenderer(canvas) {
     }
     drawMapHeader(state);
     drawFrontChip(state, 24, state.anomaly ? 162 : 96, 'left');
+    if (state.time < state.riderUntil) {
+      pillText(`STORM RIDER ×2 · ${Math.ceil(state.riderUntil - state.time)}s`, 24, state.anomaly ? 202 : 136, 20, '#5c3d00', '#ffd968', 'left');
+    }
+    pillText(`◆ SALVAGE ${state.salvageGot}/6 · ${state.score}`, MAP.width - 24, state.anomaly ? 162 : 96, 20, '#ffffff', '#8a6100', 'right');
     if (state.anomaly) drawAnomalyBanner(state);
   }
 
@@ -472,7 +523,7 @@ export function createRenderer(canvas) {
     ctx.lineWidth = 3;
     ctx.stroke();
     text('STAR CHART EXPEDITION', 30, 41, 27, PALETTE.ink, 'left', 800);
-    pillText('12 GALAXIES · 60 PLANETS · 8 ANOMALIES', MAP.width - 24, 41, 22, '#ffffff', '#e05d00', 'right');
+    pillText('12 GALAXIES · 60 PLANETS · 6 SALVAGE CORES', MAP.width - 24, 41, 22, '#ffffff', '#e05d00', 'right');
   }
 
   function drawAnomalyBanner(state) {
@@ -598,6 +649,15 @@ export function createRenderer(canvas) {
       ctx.lineWidth = 3;
       ctx.stroke();
       ctx.restore();
+      if (node.salvage) {
+        const pulse = 1 + 0.15 * Math.sin(state.time * 4);
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, 34 * pulse, 0, Math.PI * 2);
+        ctx.strokeStyle = '#c98a00';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        pillText('◆ SALVAGE +60', node.x, node.y - 44, 19, '#5c3d00', '#ffd968');
+      }
       text(`+${node.amount} ${st.label}`, node.x, node.y + 34, 18, PALETTE.ink, 'center', 800);
     }
     // Rover
@@ -679,7 +739,7 @@ export function createRenderer(canvas) {
       if (node.taken) continue;
       ctx.beginPath();
       ctx.arc(sx(node.x), sy(node.y), 4, 0, Math.PI * 2);
-      ctx.fillStyle = node.kind === 'ore' ? PALETTE.ore : node.kind === 'ice' ? PALETTE.ice : PALETTE.sample;
+      ctx.fillStyle = node.salvage ? '#c98a00' : node.kind === 'ore' ? PALETTE.ore : node.kind === 'ice' ? PALETTE.ice : PALETTE.sample;
       ctx.fill();
     }
     if (surf.coreNode && !surf.coreNode.taken) text('★', sx(surf.coreNode.x), sy(surf.coreNode.y), 16, '#c98a00', 'center', 800);
@@ -769,15 +829,17 @@ export function createRenderer(canvas) {
       { label: 'CODEX', value: `${state.codexUnlocked.size}/36` },
       { label: 'BADGES', value: `${state.badgesEarned}/120` },
       { label: 'PLANETS', value: `${state.landed.size}/60` },
+      { label: 'SALVAGE', value: `${state.salvageGot}/6` },
     ];
     counters.forEach((c, i) => {
-      const cx = px + i * (pw / 3);
-      text(c.value, cx + 2, 250, 24, PALETTE.ink, 'left', 800);
-      text(c.label, cx + 2, 273, 14, PALETTE.muted, 'left', 800);
+      const cx = px + i * (pw / 4);
+      text(c.value, cx + 2, 250, 21, c.label === 'SALVAGE' ? '#8a6100' : PALETTE.ink, 'left', 800);
+      text(c.label, cx + 2, 273, 13, PALETTE.muted, 'left', 800);
     });
 
     // Galaxy progress bar (12 segments)
     text('GALAXY CORES', px, 306, 17, PALETTE.muted, 'left', 800);
+    text(`SCORE ${state.score}`, px + pw, 306, 17, '#8a6100', 'right', 800);
     for (let g = 0; g < 12; g += 1) {
       const sx = px + g * ((pw - 11 * 5) / 12 + 5);
       ctx.fillStyle = state.cores.has(g) ? PALETTE.gold : '#dbe7f5';
@@ -788,7 +850,7 @@ export function createRenderer(canvas) {
     // Discovery log
     text('DISCOVERY LOG', px, 358, 20, PALETTE.muted, 'left', 800);
     let ly = 378;
-    const shown = state.log.slice(0, 6);
+    const shown = state.log.slice(0, 5);
     shown.forEach((entry, i) => {
       const isNew = i === 0;
       if (isNew) {
@@ -804,11 +866,12 @@ export function createRenderer(canvas) {
     // Controls
     const cy = FIELD.height - 96;
     ctx.fillStyle = '#eef4fc';
-    roundRect(px - 6, cy - 8, pw + 12, 88, 10);
+    roundRect(px - 6, cy - 8, pw + 12, 100, 10);
     ctx.fill();
     text('WASD / Arrows — fly · Click — waypoint', px, cy + 8, 16, PALETTE.ink, 'left', 700);
     text('E — land / dock / lift off · C — codex', px, cy + 30, 16, PALETTE.ink, 'left', 700);
     text('Skim gravity rings: +speed, +fuel!', px, cy + 52, 16, '#c95a00', 'left', 800);
+    text('Storm zone hides salvage cores — dive in!', px, cy + 74, 15, '#8a6100', 'left', 800);
   }
 
   function wrapText(value, x, y, maxWidth, size, color, maxLines) {
@@ -942,9 +1005,10 @@ export function createRenderer(canvas) {
     // Resources + tech shop
     text('RESOURCES', 640, 334, 20, PALETTE.muted, 'left', 800);
     text(`ORE ${state.ore}   ICE ${state.ice}   SAMPLE ${state.sample}`, 640, 362, 28, PALETTE.ink, 'left', 800);
-    text('TECH UPGRADES — press 1–9 to buy', 640, 394, 20, PALETTE.muted, 'left', 800);
+    text(`◆ SALVAGE CORES ${state.salvageGot} · EXPEDITION SCORE ${state.score}`, 640, 390, 21, '#8a6100', 'left', 800);
+    text('TECH UPGRADES — press 1–9 to buy', 640, 416, 20, PALETTE.muted, 'left', 800);
     TECH.forEach((tech, i) => {
-      const ty = 418 + i * 20;
+      const ty = 438 + i * 19;
       const owned = state.techOwned.has(tech.id);
       const affordable = Object.entries(tech.cost).every(([k, v]) => state[k] >= v);
       text(`${i + 1}. ${tech.name}`, 640, ty, 18, owned ? '#146c2e' : PALETTE.ink, 'left', 800);
