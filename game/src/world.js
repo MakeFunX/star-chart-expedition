@@ -59,6 +59,10 @@ export function createWorld(random) {
     anomaly: null,
     anomalyTimer: 16,
     front: { x: -500, speed: 55, inside: false, overhead: false, eta: 99, cycle: 0 },
+    salvage: [],
+    salvageGot: 0,
+    score: 0,
+    riderUntil: -1,
     anomalyCount: 0,
     slingCooldown: new Map(),
     lastSlingshot: null,
@@ -69,7 +73,7 @@ export function createWorld(random) {
     nearStation: null,
     surface: null,
     rover: { x: 0, y: 0, angle: 0, moving: false },
-    stats: { landings: 0, slingshots: 0, cores: 0, codex: 0, anomalies: 0, pickups: 0, tech: 0, galaxies: 1, distance: 0, resources: 0 },
+    stats: { landings: 0, slingshots: 0, cores: 0, codex: 0, anomalies: 0, pickups: 0, tech: 0, galaxies: 1, distance: 0, resources: 0, salvage: 0 },
     badgesEarned: 0,
     failReason: '',
     dockedStation: null,
@@ -131,6 +135,10 @@ export function createWorld(random) {
     state.anomaly = null;
     state.anomalyTimer = 16;
     state.front = { x: -500, speed: 55, inside: false, overhead: false, eta: 99, cycle: 0 };
+    state.salvageGot = 0;
+    state.score = 0;
+    state.riderUntil = -1;
+    spawnSalvage();
     state.anomalyCount = 0;
     state.slingCooldown.clear();
     state.lastSlingshot = null;
@@ -139,7 +147,7 @@ export function createWorld(random) {
     state.nearPlanet = null;
     state.nearStation = null;
     state.surface = null;
-    state.stats = { landings: 0, slingshots: 0, cores: 0, codex: 0, anomalies: 0, pickups: 0, tech: 0, galaxies: 1, distance: 0, resources: 0 };
+    state.stats = { landings: 0, slingshots: 0, cores: 0, codex: 0, anomalies: 0, pickups: 0, tech: 0, galaxies: 1, distance: 0, resources: 0, salvage: 0 };
     state.failReason = '';
     state.dockedStation = null;
     addLog('Expedition launched — chart all 12 galaxy cores!', 'good');
@@ -183,11 +191,22 @@ export function createWorld(random) {
     addFloater(ship.x + 190, ship.y - 58, `+${Math.round(refund)} FUEL`, '#1fae54', 34);
     burst(ship.x, ship.y, '#ffb03a', 16);
     addLog(`Slingshot around ${planet.name}: +${pct}% speed, +${Math.round(refund)} fuel.`, 'good');
+    // Storm-rider eligibility is judged at the skim moment, before the
+    // pushback below moves the front away from the ship.
+    const nearFront = ship.x < state.front.x + 140;
     if (state.front.inside) {
       state.front.x -= 420;
       state.front.inside = false;
       addLog('Slingshot outran the storm front: +8s of clear sky!', 'good');
     }
+    // Storm-rider: a slingshot skimmed along the front's edge doubles
+    // expedition score for 12 s — the front is a scoring lane, not just a threat.
+    if (nearFront) {
+      state.riderUntil = state.time + 12;
+      addFloater(ship.x + 70, ship.y - 154, 'STORM RIDER ×2', '#c98a00', 42);
+      addLog('Storm-rider slingshot: expedition score ×2 for 12s!', 'good');
+    }
+    state.score += state.time < state.riderUntil ? 20 : 10;
     if (state.anomaly) {
       addLog(`Escaped the ${state.anomaly.type.name.toLowerCase()} by slingshot!`, 'good');
       state.anomaly = null;
@@ -210,11 +229,28 @@ export function createWorld(random) {
       f.speed += 3;
       f.inside = false;
       f.overhead = false;
+      spawnSalvage();
       addLog('Storm front passed — skies clear… for now.', 'info');
+      addLog('New salvage beacons lit in the storm zone.', 'info');
     }
     const refX = state.mode === MODE_SURFACE && state.surface ? state.surface.planet.x : state.ship.x;
     f.eta = Math.max(0, (refX - f.x) / f.speed);
     return f;
+  }
+
+  // Salvage beacons: high-value cores that can only be recovered while the
+  // front's weather covers them (inside the storm zone, shield draining).
+  // A fresh set lights each front cycle, so the risky dive is always on the
+  // chart: dive in, grab the core, slingshot out before the shield fails.
+  function spawnSalvage() {
+    state.salvage = [];
+    for (let i = 0; i < 6; i += 1) {
+      state.salvage.push({
+        x: 520 + i * 560 + random() * 240,
+        y: 360 + (i % 3) * 640 + random() * 200,
+        taken: false,
+      });
+    }
   }
 
   function spawnAnomaly() {
@@ -303,6 +339,15 @@ export function createWorld(random) {
         wobble: rng() * Math.PI * 2,
       });
     }
+    // One surface node is a salvage core: the farthest from the lander, so
+    // grabbing it is a race against the front's ETA (double points late).
+    let salvageNode = null;
+    let salvageDist = -1;
+    for (const n of nodes) {
+      const d = Math.hypot(n.x - lander.x, n.y - lander.y);
+      if (d > salvageDist) { salvageDist = d; salvageNode = n; }
+    }
+    if (salvageNode) salvageNode.salvage = true;
     return {
       planet,
       nodes,
@@ -513,6 +558,27 @@ export function createWorld(random) {
       }
     }
 
+    // Salvage recovery: beacons pay out only inside the storm zone.
+    {
+      const f = state.front;
+      for (const b of state.salvage) {
+        if (b.taken) continue;
+        if (b.x < f.x + 60 && ship.x < f.x && Math.hypot(b.x - ship.x, b.y - ship.y) < 54) {
+          b.taken = true;
+          state.salvageGot += 1;
+          state.stats.salvage += 1;
+          const pts = state.time < state.riderUntil ? 80 : 40;
+          state.score += pts;
+          state.fuel = Math.min(state.fuelMax, state.fuel + 18);
+          addFloater(b.x, b.y - 42, `SALVAGE +${pts}`, '#c98a00', 42);
+          burst(b.x, b.y, '#ffd968', 16);
+          addLog(`Salvage core recovered from the storm zone (+${pts})!`, 'good');
+          events |= EVENT_PICKUP;
+          refreshBadges();
+        }
+      }
+    }
+
     if (input.interact) {
       if (state.nearStation) events |= dock(state.nearStation);
       else if (state.nearPlanet) events |= land(state.nearPlanet);
@@ -564,6 +630,15 @@ export function createWorld(random) {
         const color = node.kind === 'ore' ? '#c96a00' : node.kind === 'ice' ? '#0b7ea4' : '#7a3fd1';
         addFloater(node.x, node.y - 26, `+${amount} ${label}`, color, 38, 'surface');
         burst(node.x, node.y, color, 10, 'surface');
+        if (node.salvage) {
+          const pts = state.front.eta < 15 ? 120 : 60;
+          state.score += pts;
+          state.salvageGot += 1;
+          state.stats.salvage += 1;
+          addFloater(node.x, node.y - 66, `SALVAGE +${pts}`, '#c98a00', 40, 'surface');
+          burst(node.x, node.y, '#ffd968', 14, 'surface');
+          addLog(`Salvage core secured on ${surf.planet.name} (+${pts})!`, 'good');
+        }
         addLog(`Rover collected +${amount} ${label.toLowerCase()} on ${surf.planet.name}.`, 'info');
         events |= EVENT_PICKUP;
         refreshBadges();
