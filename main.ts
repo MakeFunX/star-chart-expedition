@@ -3,11 +3,15 @@
 // no network): a bright 2D star-chart exploration game built around one mechanic —
 // skim a planet's gravity ring to slingshot faster and win fuel back, land a rover to
 // gather ore/ice/samples, survive eight kinds of anomaly, and chart all 12 galaxy
-// cores across 60 named planets. This program copies game/ and screenshots/ into the
+// cores across 60 named planets. A storm front sweeps the chart: forecast ghost
+// lines mark where it will stand in +10 s/+20 s, six salvage cores can only be
+// recovered inside its shield-draining zone, and an edge-skimming slingshot lights
+// a 12 s storm-rider ×2 score multiplier — the front is a scoring corridor. This program copies game/ and screenshots/ into the
 // output folder and writes dossier.json (the summary the judge reads) with the vendored
-// make.fun library. Screenshots: 1-cover (slingshot around Selara Prime), 2-storm
-// (solar storm draining the shield), 3-surface (rover collecting on a core planet),
-// 4-codex (settlement with discovery counts). Run locally with:
+// make.fun library. Screenshots: 1-cover (storm-rider slingshot ahead of the front, forecast
+// lines and a lit salvage beacon in frame), 2-storm (salvage recovered inside the
+// zone, shield draining), 3-surface (rover racing the front ETA to a surface
+// salvage core), 4-codex (settlement with discovery and salvage counts). Run locally with:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
